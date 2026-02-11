@@ -178,6 +178,8 @@ def build_graph(tools: List[BaseTool] = []):
         2. Se a pergunta for sobre DADOS (vendas, clientes, valores), escreva a consulta SQL normalmente.
 
         3. Nunca consulte pg_tables, information_schema ou outras tabelas de sistema - use apenas o schema fornecido.
+        
+        4. Corrija eventuais erros de português ou inglês quando for realizar os filtros se necessário
 
         EXEMPLOS:
 

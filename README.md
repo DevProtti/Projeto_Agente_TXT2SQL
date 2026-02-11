@@ -1,294 +1,175 @@
+# Fluxo do Agente SQL
+
+Este documento descreve o fluxo de execução do agente SQL com IA para processamento de queries e conversação.
+
+## Diagrama do Fluxo
+
 ```mermaid
-flowchart TD
-    A[Start<br/>Input: User Query<br/>thread_id] --> B[Retrieve Long-term<br/>InMemoryStore/Redis<br/>RAG: top-3 relevantes<br/>namespace='user_finance']
-    B --> C[Inject Context<br/>+ System Prompt<br/>Short-term: Carrega histórico<br/>MemorySaver]
-    C --> D[Filter/Trim Short-term<br/>trim_messages(4k tokens)<br/>Summary antigo<br/>Prioriza human/tool]
-    D --> E[LLM Agent<br/>ChatOpenAI/grok<br/>+ MCP Tools<br/>PostgreSQL queries]
-    E --> F[Extract Facts<br/>Summarize response<br/>Update Long-term Store<br/>key='session_facts']
-    F --> G[Persist State<br/>Checkpointer: MemorySaver<br/>Próximo passo ou END]
-    G -.->|Nova query| A
+graph TB
+    START(["START"])
+    END1(["END"])
+    END2(["END"])
     
-    style A fill:#e1f5fe
-    style B fill:#f3e5f5
-    style C fill:#fff3e0
-    style D fill:#e8f5e8
-    style E fill:#fce4ec
-    style F fill:#f3e5f5
-    style G fill:#e0f2f1
+    planner["Planner<br/>(Detecção de Intenção)"]
+    conversation["Conversation Node<br/>(Conversa Padrão)"]
+    search_engineer["Search Engineer<br/>(Busca Schema DB)"]
+    sql_writer["SQL Writer<br/>(Geração de SQL)"]
+    qa_engineer["QA Engineer<br/>(Validação SQL)"]
+    chief_dba["Chief DBA<br/>(Revisão & Feedback)"]
+    execute_query["Execute Query<br/>(Preparação Execução)"]
+    tools[("Tools<br/>(ToolNode MCP)")]
+    interpret_results["Interpret Results<br/>(Interpretação & Análise)"]
+    
+    check_intent{"Intent?"}
+    check_sql{"Tem SQL?"}
+    check_accepted{"SQL Aceito?"}
+    
+    START --> planner
+    planner --> check_intent
+    
+    check_intent -->|Query| search_engineer
+    check_intent -->|Conversation| conversation
+    
+    conversation --> END1
+    
+    search_engineer --> sql_writer
+    sql_writer --> check_sql
+    
+    check_sql -->|Sim| qa_engineer
+    check_sql -->|Não<br/>METADATA| interpret_results
+    
+    qa_engineer --> check_accepted
+    
+    check_accepted -->|Aceito OU<br/>Max Revisões| execute_query
+    check_accepted -->|Rejeitado| chief_dba
+    
+    chief_dba -->|Feedback| sql_writer
+    
+    execute_query --> tools
+    tools --> interpret_results
+    
+    interpret_results --> END2
+    
+    %% ============================================
+    %% ESTILOS PERSONALIZADOS
+    %% ============================================
+    
+    %% Nós START/END
+    classDef startEndStyle fill:#2d3748,stroke:#1a202c,stroke-width:4px,color:#fff,font-weight:bold,font-size:14px
+    
+    %% Nó Planner (Roxo)
+    classDef plannerStyle fill:#667eea,stroke:#5a67d8,stroke-width:3px,color:#fff,font-weight:bold,font-size:13px
+    
+    %% Nó Conversation (Verde)
+    classDef conversationStyle fill:#48bb78,stroke:#38a169,stroke-width:3px,color:#fff,font-weight:bold,font-size:13px
+    
+    %% Nó Search Engineer (Amarelo)
+    classDef engineerStyle fill:#ecc94b,stroke:#d69e2e,stroke-width:3px,color:#2d3748,font-weight:bold,font-size:13px
+    
+    %% Nó SQL Writer (Laranja)
+    classDef sqlWriterStyle fill:#ed8936,stroke:#dd6b20,stroke-width:3px,color:#fff,font-weight:bold,font-size:13px
+    
+    %% Nó QA Engineer (Laranja Claro)
+    classDef qaStyle fill:#f6ad55,stroke:#ed8936,stroke-width:3px,color:#2d3748,font-weight:bold,font-size:13px
+    
+    %% Nó Chief DBA (Vermelho)
+    classDef dbaStyle fill:#fc8181,stroke:#f56565,stroke-width:3px,color:#fff,font-weight:bold,font-size:13px
+    
+    %% Nó Execute Query (Azul)
+    classDef executeStyle fill:#4299e1,stroke:#3182ce,stroke-width:3px,color:#fff,font-weight:bold,font-size:13px
+    
+    %% Nó Tools (Azul Esverdeado - Cilindro)
+    classDef toolsStyle fill:#38b2ac,stroke:#319795,stroke-width:3px,color:#fff,font-weight:bold,font-size:13px
+    
+    %% Nó Interpret Results (Roxo Claro)
+    classDef interpretStyle fill:#9f7aea,stroke:#805ad5,stroke-width:3px,color:#fff,font-weight:bold,font-size:13px
+    
+    %% Decisões (Losango Rosa)
+    classDef decisionStyle fill:#ed64a6,stroke:#d53f8c,stroke-width:3px,color:#fff,font-weight:bold,font-size:12px
+    
+    %% ============================================
+    %% APLICAR CLASSES
+    %% ============================================
+    
+    class START,END1,END2 startEndStyle
+    class planner plannerStyle
+    class conversation conversationStyle
+    class search_engineer engineerStyle
+    class sql_writer sqlWriterStyle
+    class qa_engineer qaStyle
+    class chief_dba dbaStyle
+    class execute_query executeStyle
+    class tools toolsStyle
+    class interpret_results interpretStyle
+    class check_intent,check_sql,check_accepted decisionStyle
 ```
 
+## Descrição dos Nós
 
+### 1. **Planner** (Roxo)
+Nó inicial que detecta a intenção do usuário:
+- `query`: Pergunta que requer consulta ao banco de dados
+- `conversation`: Conversa casual/padrão
 
-comandos 
+### 2. **Conversation Node** (Verde)
+Processa conversas padrão sem necessidade de consulta SQL.
 
-uv run -m src.main
-uv run streamlit run streamlit_chat_app.py
+### 3. **Search Engineer** (Amarelo)
+Busca e carrega o schema do banco de dados PostgreSQL.
 
+### 4. **SQL Writer** (Laranja)
+Gera a query SQL baseada na pergunta do usuário e no schema do banco.
+- Pode retornar SQL ou `METADATA_QUERY` para perguntas sobre estrutura.
 
-✓ 1 tools obtidas
-Tools: ['query']...
+### 5. **QA Engineer** (Laranja Claro)
+Valida se a SQL gerada responde corretamente à pergunta do usuário.
 
-✓ Grafo compilado
+### 6. **Chief DBA** (Vermelho)
+Fornece feedback detalhado para melhorar a query SQL quando rejeitada.
 
-{'messages': [HumanMessage(content='Quais são as minhas tabelas?', additional_kwargs={}, response_metadata={}, id='ef1ba274-04e6-4af7-afa0-105f89404d6f'), AIMessage(content='', additional_kwargs={'refusal': None}, response_metadata={'token_usage': {'completion_tokens': 26, 'prompt_tokens': 270, 'total_tokens': 296, 'completion_tokens_details': {'accepted_prediction_tokens': 0, 'audio_tokens': 0, 'reasoning_tokens': 0, 'rejected_prediction_tokens': 0}, 'prompt_tokens_details': {'audio_tokens': 0, 'cached_tokens': 0}}, 'model_provider': 'openai', 'model_name': 'gpt-4o-mini-2024-07-18', 'system_fingerprint': 'fp_1590f93f9d', 'id': 'chatcmpl-D5aOHhOAWSO8KMsihKMI7DF9Jsg9j', 'service_tier': 'default', 'finish_reason': 'tool_calls', 'logprobs': None}, id='lc_run--019c2991-0370-70b2-8080-735cef50de71-0', tool_calls=[{'name': 'query', 'args': {'sql': "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public';"}, 'id': 'call_aDBnqdcR3bsDCo4va9UoKS3t', 'type': 'tool_call'}], invalid_tool_calls=[], usage_metadata={'input_tokens': 270, 'output_tokens': 26, 'total_tokens': 296, 'input_token_details': {'audio': 0, 'cache_read': 0}, 'output_token_details': {'audio': 0, 'reasoning': 0}}), ToolMessage(content=[{'type': 'text', 'text': '[
-  {
-    "table_name": "_prisma_migrations"
-  },
-  {
-    "table_name": "Account"
-  },
-  {
-    "table_name": "observations"
-  },
-  {
-    "table_name": "Session"
-  },
-  {
-    "table_name": "traces"
-  },
-  {
-    "table_name": "verification_tokens"
-  },
-  {
-    "table_name": "scores"
-  },
-  {
-    "table_name": "users"
-  },
-  {
-    "table_name": "api_keys"
-  },
-  {
-    "table_name": "projects"
-  },
-  {
-    "table_name": "project_memberships"
-  },
-  {
-    "table_name": "cron_jobs"
-  },
-  {
-    "table_name": "dataset_items"
-  },
-  {
-    "table_name": "dataset_run_items"
-  },
-  {
-    "table_name": "dataset_runs"
-  },
-  {
-    "table_name": "datasets"
-  },
-  {
-    "table_name": "prompts"
-  },
-  {
-    "table_name": "trace_sessions"
-  },
-  {
-    "table_name": "membership_invitations"
-  },
-  {
-    "table_name": "models"
-  },
-  {
-    "table_name": "audit_logs"
-  },
-  {
-    "table_name": "sso_configs"
-  },
-  {
-    "table_name": "posthog_integrations"
-  },
-  {
-    "table_name": "llm_api_keys"
-  },
-  {
-    "table_name": "job_configurations"
-  },
-  {
-    "table_name": "eval_templates"
-  },
-  {
-    "table_name": "job_executions"
-  },
-  {
-    "table_name": "score_configs"
-  },
-  {
-    "table_name": "batch_exports"
-  },
-  {
-    "table_name": "organization_memberships"
-  },
-  {
-    "table_name": "comments"
-  },
-  {
-    "table_name": "organizations"
-  },
-  {
-    "table_name": "annotation_queues"
-  },
-  {
-    "table_name": "annotation_queue_items"
-  },
-  {
-    "table_name": "background_migrations"
-  },
-  {
-    "table_name": "prices"
-  },
-  {
-    "table_name": "media"
-  },
-  {
-    "table_name": "trace_media"
-  },
-  {
-    "table_name": "observation_media"
-  },
-  {
-    "table_name": "billing_meter_backups"
-  },
-  {
-    "table_name": "prompt_dependencies"
-  },
-  {
-    "table_name": "llm_schemas"
-  },
-  {
-    "table_name": "llm_tools"
-  },
-  {
-    "table_name": "prompt_protected_labels"
-  },
-  {
-    "table_name": "blob_storage_integrations"
-  },
-  {
-    "table_name": "dashboard_widgets"
-  },
-  {
-    "table_name": "dashboards"
-  },
-  {
-    "table_name": "table_view_presets"
-  },
-  {
-    "table_name": "default_llm_models"
-  },
-  {
-    "table_name": "actions"
-  },
-  {
-    "table_name": "triggers"
-  },
-  {
-    "table_name": "automations"
-  },
-  {
-    "table_name": "automation_executions"
-  },
-  {
-    "table_name": "slack_integrations"
-  },
-  {
-    "table_name": "pending_deletions"
-  },
-  {
-    "table_name": "annotation_queue_assignments"
-  },
-  {
-    "table_name": "surveys"
-  },
-  {
-    "table_name": "mixpanel_integrations"
-  },
-  {
-    "table_name": "cloud_spend_alerts"
-  },
-  {
-    "table_name": "notification_preferences"
-  },
-  {
-    "table_name": "comment_reactions"
-  },
-  {
-    "table_name": "pricing_tiers"
-  },
-  {
-    "table_name": "batch_actions"
-  }
-]', 'id': 'lc_f75352e9-d707-4080-8d50-03590042c3b4'}], name='query', id='5d055e27-7760-47d1-bdfa-2154c1a17902', tool_call_id='call_aDBnqdcR3bsDCo4va9UoKS3t'), AIMessage(content='As suas tabelas são:
+### 7. **Execute Query** (Azul)
+Prepara a mensagem para execução da query usando as ferramentas MCP.
 
-1. _prisma_migrations
-2. Account
-3. observations
-4. Session
-5. traces
-6. verification_tokens
-7. scores
-8. users
-9. api_keys
-10. projects
-11. project_memberships
-12. cron_jobs
-13. dataset_items
-14. dataset_run_items
-15. dataset_runs
-16. datasets
-17. prompts
-18. trace_sessions
-19. membership_invitations
-20. models
-21. audit_logs
-22. sso_configs
-23. posthog_integrations
-24. llm_api_keys
-25. job_configurations
-26. eval_templates
-27. job_executions
-28. score_configs
-29. batch_exports
-30. organization_memberships
-31. comments
-32. organizations
-33. annotation_queues
-34. annotation_queue_items
-35. background_migrations
-36. prices
-37. media
-38. trace_media
-39. observation_media
-40. billing_meter_backups
-41. prompt_dependencies
-42. llm_schemas
-43. llm_tools
-44. prompt_protected_labels
-45. blob_storage_integrations
-46. dashboard_widgets
-47. dashboards
-48. table_view_presets
-49. default_llm_models
-50. actions
-51. triggers
-52. automations
-53. automation_executions
-54. slack_integrations
-55. pending_deletions
-56. annotation_queue_assignments
-57. surveys
-58. mixpanel_integrations
-59. cloud_spend_alerts
-60. notification_preferences
-61. comment_reactions
-62. pricing_tiers
-63. batch_actions
+### 8. **Tools** (Azul Esverdeado)
+ToolNode que executa a query SQL no banco de dados PostgreSQL.
 
-Se precisar de mais informações sobre alguma tabela específica, é só avisar!', additional_kwargs={'refusal': None}, response_metadata={'token_usage': {'completion_tokens': 365, 'prompt_tokens': 1159, 'total_tokens': 1524, 'completion_tokens_details': {'accepted_prediction_tokens': 0, 'audio_tokens': 0, 'reasoning_tokens': 0, 'rejected_prediction_tokens': 0}, 'prompt_tokens_details': {'audio_tokens': 0, 'cached_tokens': 0}}, 'model_provider': 'openai', 'model_name': 'gpt-4o-mini-2024-07-18', 'system_fingerprint': 'fp_f4ae844694', 'id': 'chatcmpl-D5aOKwXeM829or075KOdnoNuoJhkQ', 'service_tier': 'default', 'finish_reason': 'stop', 'logprobs': None}, id='lc_run--019c2991-171f-7f02-8aff-c2b904edd968-0', tool_calls=[], invalid_tool_calls=[], usage_metadata={'input_tokens': 1159, 'output_tokens': 365, 'total_tokens': 1524, 'input_token_details': {'audio': 0, 'cache_read': 0}, 'output_token_details': {'audio': 0, 'reasoning': 0}})], 'user_question': 'Quais são as minhas tabelas?', 'sql_attempts': 0, 'validation_feedback': ''}
-=== RESULTADO ===
-Query: 
+### 9. **Interpret Results** (Roxo Claro)
+Interpreta os resultados em linguagem natural e sugere ações.
 
-Resultados:
-...
+## Fluxos Principais
+
+### Fluxo de Conversa
+```
+START → Planner → Conversation → END
+```
+
+### Fluxo de Query SQL (Sucesso)
+```
+START → Planner → Search Engineer → SQL Writer → QA Engineer → Execute Query → Tools → Interpret Results → END
+```
+
+### Fluxo com Revisão
+```
+SQL Writer → QA Engineer → Chief DBA → SQL Writer (loop até aprovação)
+```
+
+### Fluxo de Metadata
+```
+SQL Writer → Interpret Results (sem execução SQL)
+```
+
+## Legenda de Cores
+
+| Cor | Tipo de Nó | Função |
+|-----|------------|--------|
+| 🟦 Cinza Escuro | START/END | Pontos de entrada e saída |
+| 🟣 Roxo | Planner | Roteamento de intenção |
+| 🟢 Verde | Conversation | Conversa padrão |
+| 🟡 Amarelo | Search Engineer | Busca de schema |
+| 🟠 Laranja | SQL Writer | Geração de SQL |
+| 🟡 Laranja Claro | QA Engineer | Validação |
+| 🔴 Vermelho | Chief DBA | Revisão |
+| 🔵 Azul | Execute Query | Execução |
+| 🟦 Azul Esverdeado | Tools | Ferramentas MCP |
+| 🟣 Roxo Claro | Interpret Results | Interpretação |
+| 🌸 Rosa | Decisões | Pontos de decisão |

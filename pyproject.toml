@@ -12,6 +12,7 @@ dependencies = [
     "langchain>=1.2.8",
     "langchain-core>=1.2.8",
     "langchain-mcp-adapters>=0.2.1",
+    "langchain-ollama>=1.0.1",
     "langchain-openai>=1.1.7",
     "langfuse>=3.12.1",
     "langgraph>=1.0.7",

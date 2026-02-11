@@ -78,3 +78,5 @@ class AgentState(TypedDict):
     max_revision: int
     results: Optional[List[AnyMessage]]
     interpretation: str
+    summary: str
+    
